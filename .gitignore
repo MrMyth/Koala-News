@@ -1,0 +1,60 @@
+# Python / Qt generated files
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.tox/
+.nox/
+.venv/
+venv/
+__pycache__/
+
+# Build output
+build/
+export/
+dist/
+*.egg-info/
+*.exe
+*.zip
+*.pyz
+*.pkg
+*.spec
+*.toc
+
+# Portable user data (root-level generated folders only; assets/ stays tracked)
+/data/
+/settings/
+/backups/
+/logs/
+/cache/
+/sounds/
+/icons/
+
+# Runtime / temporary files
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite*
+*.log
+*.tmp
+*.temp
+.koala-*
+koala_before_restore*.db
+koala_pre_migration*.db
+koala_settings_before_*.json
+
+# Local secrets
+.env
+.env.*
+!.env.example
+*.secret
+*.token
+credentials.json
+secrets.json
+
+# Keep bundled resources, especially the nine basic notification sounds
+!assets/
+!assets/**
+!assets/sounds/*.wav

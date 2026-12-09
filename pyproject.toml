@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "koala-news"
+version = "1.0.0"
+description = "Koala News portable desktop news reader"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.8,<7",
+    "feedparser>=6.0.11,<7",
+    "aiohttp>=3.9,<4",
+    "readability-lxml>=0.8.1,<1",
+    "lxml>=5.0,<7",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["**/*.wav", "**/*.png", "**/*.ico"]
