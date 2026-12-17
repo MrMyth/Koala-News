@@ -38,6 +38,7 @@ from app.ui.viewer import open_http_url
 
 
 AUTHOR_URL = "https://mrmyth92-contacts.ai.studio/"
+SOURCE_CODE_URL = "https://github.com/MrMyth/Koala-News"
 
 
 class SettingsDialog(QDialog):
@@ -260,6 +261,35 @@ class SettingsDialog(QDialog):
         self.notify_mode_hint.setObjectName("notificationModeHint")
         self.notify_mode_hint.setWordWrap(True)
         notifications_layout.addWidget(self.notify_mode_hint)
+
+        # Per-category grouping. "inherit" keeps the global mode above, while
+        # the other values override it for articles, deals and drops separately.
+        def _grouping_combo(object_name, key, label_key, modes):
+            row = QHBoxLayout()
+            combo = QComboBox(notifications)
+            combo.setObjectName(object_name)
+            for value in modes:
+                combo.addItem(tr(f"notify_grouping_{value}"), value)
+            self._select_data(combo, SETTINGS.get(key, "inherit"), "inherit")
+            row.addWidget(QLabel(tr(label_key), notifications))
+            row.addWidget(combo, 1)
+            notifications_layout.addLayout(row)
+            return combo
+
+        self.article_grouping_combo = _grouping_combo(
+            "articleGroupingComboBox", "notify.article_grouping",
+            "notify_article_grouping", ("inherit", "summary", "individual"))
+        self.game_deals_grouping_combo = _grouping_combo(
+            "gameDealsGroupingComboBox", "notify.game_deals_grouping",
+            "notify_game_deals_grouping",
+            ("inherit", "summary", "individual", "by_store"))
+        self.twitch_drops_grouping_combo = _grouping_combo(
+            "twitchDropsGroupingComboBox", "notify.twitch_drops_grouping",
+            "notify_twitch_drops_grouping", ("inherit", "summary", "individual"))
+        self.notify_grouping_hint = QLabel(tr("notify_grouping_hint"), notifications)
+        self.notify_grouping_hint.setObjectName("notificationGroupingHint")
+        self.notify_grouping_hint.setWordWrap(True)
+        notifications_layout.addWidget(self.notify_grouping_hint)
 
         # Notification duration + pacing (ms).
         def _notify_ms_spin(object_name, key, default, maximum, label_key):
@@ -760,6 +790,23 @@ class SettingsDialog(QDialog):
         contact_layout.addWidget(self.author_site_button)
         contact_layout.addStretch()
 
+        source_code = QWidget(self.stack)
+        source_code.setObjectName("sourceCodeSettingsTab")
+        source_code_layout = QVBoxLayout(source_code)
+        source_code_heading = QLabel(tr("source_code_title"), source_code)
+        source_code_heading.setObjectName("heading")
+        source_code_layout.addWidget(source_code_heading)
+        source_code_hint = QLabel(tr("source_code_text"), source_code)
+        source_code_hint.setObjectName("sourceCodeHint")
+        source_code_hint.setWordWrap(True)
+        source_code_layout.addWidget(source_code_hint)
+        self.source_code_button = QPushButton(SOURCE_CODE_URL, source_code)
+        self.source_code_button.setObjectName("sourceCodeButton")
+        self.source_code_button.clicked.connect(
+            lambda: open_http_url(QUrl(SOURCE_CODE_URL)))
+        source_code_layout.addWidget(self.source_code_button)
+        source_code_layout.addStretch()
+
         about = QWidget(self.stack)
         about.setObjectName("aboutSettingsTab")
         about_layout = QVBoxLayout(about)
@@ -806,6 +853,7 @@ class SettingsDialog(QDialog):
             "aboutSettingsPage",
             about,
             contact,
+            source_code,
         )
 
         self._add_settings_page(tr("tab_general"), general)
@@ -1240,6 +1288,9 @@ class SettingsDialog(QDialog):
                lambda value: self._select_data(
                    self.tab_position_combo, value, self.tab_position_combo.itemData(0)))
         combo("notify.mode", self.notify_mode_combo)
+        combo("notify.article_grouping", self.article_grouping_combo)
+        combo("notify.game_deals_grouping", self.game_deals_grouping_combo)
+        combo("notify.twitch_drops_grouping", self.twitch_drops_grouping_combo)
         spin("notify.duration_ms", self.notify_duration_spin)
         spin("notify.throttle_ms", self.notify_throttle_spin)
         spin("notify.individual_limit", self.notify_individual_limit_spin)

@@ -193,7 +193,7 @@ class RefreshWorkerTests(unittest.TestCase):
         self.wait_worker(worker)
         self.assertEqual(self.started, [1, 2, 3])
         self.assertEqual([(r.source_id, r.status, r.error) for r in self.results], [
-            (1, 'error', 'broken feed'), (2, 'error', 'ValueError'),
+            (1, 'error', 'internal error'), (2, 'error', 'internal error'),
             (3, 'not_modified', None)])
         self.assertEqual([entry[1] for entry in self.logged_errors], [(1,), (2,)])
         self.assertEqual([entry[2][0] for entry in self.logged_errors], [RuntimeError, ValueError])
@@ -455,7 +455,7 @@ class RefreshWorkerTests(unittest.TestCase):
         worker.start()
         self.wait_worker(worker)
         self.assertEqual([(r.source_id, r.status, r.error) for r in self.results],
-                         [(2, 'error', 'check cleanup failed')])
+                         [(2, 'error', 'internal error')])
         self.assertEqual(len(self.logged_errors), 1)
         self.assertIs(self.logged_errors[0][2][0], RuntimeError)
         self.assertIsNotNone(self.logged_errors[0][2][2])

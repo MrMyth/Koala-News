@@ -9,8 +9,9 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt, QThread, QTimer
-from PySide6.QtGui import QAction
+from PySide6.QtCore import (QCoreApplication, QEvent, QPoint, QPointF, QRect, Qt, QThread,
+                            QTimer)
+from PySide6.QtGui import QAction, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QDialog, QPushButton,
                                QSystemTrayIcon, QWidget)
@@ -553,6 +554,64 @@ class NewFeaturesUiTests(unittest.TestCase):
         settings.SETTINGS.set("auto_mark_read_on_scroll", True)
         self.window._mark_visible_items_read()
         self.assertTrue(all(repo.get_item(item["id"])["is_read"] for item in self.items))
+
+    def test_auto_mark_read_ignores_rows_clipped_by_viewport(self):
+        settings.SETTINGS.set("auto_mark_read_on_scroll", True)
+        ids = self._ids()
+        viewport = self.window.items.viewport().rect()
+        visible = QRect(0, viewport.top(), 100, 20)
+        clipped = QRect(0, viewport.bottom() - 5, 100, 20)
+
+        def visible_rect(item):
+            row = self.window.items.row(item)
+            return clipped if row == 2 else visible
+
+        with patch.object(self.window.items, "visualItemRect",
+                          side_effect=visible_rect):
+            self.window._mark_visible_items_read()
+        self.assertTrue(repo.get_item(ids[0])["is_read"])
+        self.assertTrue(repo.get_item(ids[1])["is_read"])
+        self.assertFalse(repo.get_item(ids[2])["is_read"])
+
+    def test_mouse_wheel_steps_through_articles_when_auto_read_enabled(self):
+        settings.SETTINGS.set("auto_mark_read_on_scroll", True)
+        ids = self._ids()
+        self.assertGreaterEqual(len(ids), 2)
+        self.window.items.setCurrentCell(0, 0)
+        self.app.processEvents()
+        self.assertTrue(repo.get_item(ids[0])["is_read"])
+
+        def wheel(delta_y):
+            event = QWheelEvent(
+                QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, delta_y),
+                Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.ScrollUpdate, False)
+            QApplication.sendEvent(self.window.items.viewport(), event)
+
+        wheel(-120)
+        self.app.processEvents()
+        self.assertEqual(self.window.items.currentRow(), 1)
+        self.assertTrue(repo.get_item(ids[1])["is_read"])
+        wheel(120)
+        self.app.processEvents()
+        self.assertEqual(self.window.items.currentRow(), 0)
+
+    def test_visible_mark_read_moves_selection_when_current_left_viewport(self):
+        settings.SETTINGS.set("auto_mark_read_on_scroll", True)
+        ids = self._ids()
+        self.window.items.setCurrentCell(0, 0)
+        self.app.processEvents()
+        viewport = self.window.items.viewport().rect()
+
+        def visible_rect(item):
+            if self.window.items.row(item) == 2:
+                return viewport
+            return QRect(0, -1000, 10, 10)
+
+        with patch.object(self.window.items, "visualItemRect", side_effect=visible_rect):
+            self.window._mark_visible_items_read()
+        self.assertEqual(self.window.items.currentRow(), 2)
+        self.assertTrue(repo.get_item(ids[2])["is_read"])
 
     def test_rules_dialog_returns_normalized_values(self):
         dialog = ArticleRulesDialog([

@@ -23,9 +23,10 @@ from urllib.parse import urljoin, urlsplit
 import aiohttp
 from aiohttp.resolver import ResolveResult
 
+from app.core import APP_VERSION
 from app.core.settings import SETTINGS
 
-USER_AGENT = "Mozilla/5.0 (compatible; KoalaNews/1.0; RSS reader)"
+USER_AGENT = f"Mozilla/5.0 (compatible; KoalaNews/{APP_VERSION}; RSS reader)"
 MAX_USER_AGENT_LEN = 512
 MAX_BYTES = 5 * 1024 * 1024          # TZ 15.7: hard cap per response
 CONNECT_TIMEOUT = 10

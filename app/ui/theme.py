@@ -156,6 +156,11 @@ def selection_colors(theme: str = "light", accent: str = DEFAULT_ACCENT,
     return background, readable_foreground(background)
 
 
+def role_color(styles: dict, role: str, fallback: str) -> str:
+    """Resolved per-role color, falling back to the theme color."""
+    return styles[role]["color"] or fallback
+
+
 def article_colors(theme: str = "light", accent: str = DEFAULT_ACCENT,
                    base_color: str = "", fonts: dict | None = None,
                    separator_color: str = "") -> dict:
@@ -167,14 +172,11 @@ def article_colors(theme: str = "light", accent: str = DEFAULT_ACCENT,
     styles = resolve_font_styles(fonts)
     link = mix_colors(primary, "#ffffff", 0.55) if theme == "dark" else primary
 
-    def role_color(role: str, fallback: str) -> str:
-        return styles[role]["color"] or fallback
-
     return {
-        "text": role_color("article_body", palette["text"]),
-        "heading": role_color("article_title", palette["heading"]),
-        "meta": role_color("article_meta", palette["secondary"]),
-        "link": role_color("article_link", link),
+        "text": role_color(styles, "article_body", palette["text"]),
+        "heading": role_color(styles, "article_title", palette["heading"]),
+        "meta": role_color(styles, "article_meta", palette["secondary"]),
+        "link": role_color(styles, "article_link", link),
         "border": (normalize_hex(separator_color) if separator_color
                    else palette["border_strong"]),
         "styles": styles,

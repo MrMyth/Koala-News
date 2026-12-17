@@ -21,6 +21,9 @@ JSON = "json"    # custom async handler
 TWITCH_DROPS_KIND = "twitch_drops"
 TWITCH_DROPS_URL = "https://ttvdrops.lovinator.space/api/v1/twitch/campaigns/"
 GAME_DEALS_KIND = "game_deals"
+STEAM_KIND = "steam"
+EPIC_KIND = "epic"
+EPIC_URL = "https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions"
 ITCH_SALES_URL = "https://itch.io/games/on-sale.xml"
 ITCH_FREE_URL = "https://itch.io/games/free.xml"
 INDIEGALA_SALES_URL = "https://www.indiegala.com/store_games_rss?page=1&sale=true"
@@ -59,6 +62,9 @@ def is_system_source(source: dict | None) -> bool:
 
 _STEAM_FEED_PATH = re.compile(r"^/feeds/news\.xml/?$")
 _STEAM_APP_PATH = re.compile(r"^/app/(\d{1,10})")
+_EPIC_STORE_HOSTS = {"store.epicgames.com", "www.store.epicgames.com"}
+_EPIC_API_HOST = "store-site-backend-static-ipv4.ak.epicgames.com"
+_EPIC_FREE_PATH = re.compile(r"^/(?:[A-Za-z]{2}(?:-[A-Za-z]{2})?/)?free-games/?$")
 _GITHUB_FEED_PATH = re.compile(
     r"^/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/(releases|tags)\.atom$")
 _GITHUB_COMMITS_PATH = re.compile(
@@ -148,10 +154,10 @@ class Platform:
     def handler(self) -> Any:
         if self.fetch != JSON:
             return None
-        from app.parsers.handlers import (bluesky, game_deals, kick, rutube,
+        from app.parsers.handlers import (bluesky, epic, game_deals, kick, rutube,
                                           telegram, twitch, twitch_drops)
         return {"twitch": twitch, "twitch_drops": twitch_drops,
-                "game_deals": game_deals, "kick": kick, "rutube": rutube,
+                "game_deals": game_deals, "epic": epic, "kick": kick, "rutube": rutube,
                 "telegram": telegram, "bluesky": bluesky}[self.kind]
 
 
@@ -196,6 +202,21 @@ def _is_steam(url: str) -> bool:
                 and parsed.hostname in {"store.steampowered.com", "www.store.steampowered.com"}
                 and _STEAM_FEED_PATH.match(parsed.path)
                 and bool(_query_value(url, "appid")))
+
+
+def epic_source(url: str) -> bool:
+    """True for the Epic free-games API and its public storefront page."""
+    parsed = _parts(url)
+    if parsed is None:
+        return False
+    host = parsed.hostname.lower()
+    if host == _EPIC_API_HOST:
+        return parsed.path.rstrip("/") == "/freeGamesPromotions"
+    return host in _EPIC_STORE_HOSTS and _EPIC_FREE_PATH.match(parsed.path) is not None
+
+
+def _is_epic(url: str) -> bool:
+    return epic_source(url)
 
 
 def _is_github(url: str) -> bool:
@@ -301,6 +322,8 @@ _NON_FEDIVERSE_HOSTS = frozenset(
         "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be",
         "youtube-nocookie.com", "www.youtube-nocookie.com",
         "store.steampowered.com", "www.store.steampowered.com",
+        "store.epicgames.com", "www.store.epicgames.com",
+        _EPIC_API_HOST,
         "github.com", "www.github.com", "itch.io", "www.itch.io",
         "goodgame.ru", "www.goodgame.ru",
         "twitch.tv", "www.twitch.tv", "m.twitch.tv",
@@ -559,6 +582,7 @@ PLATFORMS: dict[str, Platform] = {
     "rss": Platform("rss", "source_type_rss"),
     "youtube": Platform("youtube", "source_type_youtube", full_text=False, detect=_is_youtube),
     "steam": Platform("steam", "source_type_steam", detect=_is_steam),
+    "epic": Platform("epic", "source_type_epic", fetch=JSON, full_text=False, detect=_is_epic),
     "github": Platform("github", "source_type_github", detect=_is_github),
     "itch": Platform("itch", "source_type_itch", detect=_is_itch),
     "reddit": Platform("reddit", "source_type_reddit", full_text=False, detect=_is_reddit),
@@ -592,7 +616,7 @@ PLATFORMS: dict[str, Platform] = {
 }
 
 # Detection order: specific platforms first, "rss" is the fallback.
-_DETECT_ORDER = ("youtube", "steam", "github", "game_deals", "itch", "reddit",
+_DETECT_ORDER = ("youtube", "steam", "epic", "github", "game_deals", "itch", "reddit",
                  "goodgame", "twitch", "kick", "rutube", "telegram", "mastodon",
                  "lemmy", "hackernews", "habr", "dtf", "stackoverflow", "bluesky",
                  "vimeo", "medium", "devto", "tumblr", "livejournal")
@@ -658,6 +682,15 @@ def convert_url(url: str) -> list[Candidate]:
         if match:
             return [Candidate("steam",
                               f"https://store.steampowered.com/feeds/news.xml/?appid={match.group(1)}")]
+        return []
+
+    if host in _EPIC_STORE_HOSTS:
+        if _EPIC_FREE_PATH.match(parsed.path):
+            return [Candidate("epic", EPIC_URL, tr("source_type_epic"))]
+        return []
+    if host == _EPIC_API_HOST:
+        if parsed.path.rstrip("/") == "/freeGamesPromotions":
+            return [Candidate("epic", EPIC_URL, tr("source_type_epic"))]
         return []
 
     if host in {"github.com", "www.github.com"}:

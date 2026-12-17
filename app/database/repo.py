@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from app.core.content_identity import content_hash as calculate_content_hash
@@ -10,8 +11,8 @@ from app.core.secrets import SecretError, protect_secret, unprotect_secret
 from app.database.db import DB, now
 from app.parsers.platforms import (
     BUILTIN_SOURCES, CHEAPSHARK_DEALS_URL, FEED, GAME_DEALS_KIND,
-    GAME_DEALS_PROVIDER_URLS, PLATFORMS, TWITCH_DROPS_KIND, TWITCH_DROPS_URL,
-    detect_platform, get_platform, is_system_source,
+    GAME_DEALS_PROVIDER_URLS, PLATFORMS, TWITCH_DROPS_KIND,
+    TWITCH_DROPS_URL, is_system_source,
 )
 from app.services.matcher import compile_safe_regex, match_favorite_words, safe_regex_search
 
@@ -111,6 +112,10 @@ def sync_builtin_sources(*, twitch_drops: bool, game_deals: bool,
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (GAME_DEALS_IMPORT_MODE_META_KEY, game_deals_import_mode))
         for kind, url, name in BUILTIN_SOURCES:
+            if url not in enabled_by_url:
+                # Platform sources (Steam etc.) are user-managed, not
+                # created or toggled by the notification settings.
+                continue
             enabled = enabled_by_url[url]
             if kind == TWITCH_DROPS_KIND:
                 row = conn.execute("SELECT * FROM sources WHERE url=? OR kind=?",
@@ -521,15 +526,47 @@ def get_item(item_id: int) -> dict[str, Any] | None:
     return DB.read(q)
 
 
-def source_item_counts() -> dict[int, dict[str, int]]:
-    """Per-source total and unread counts for the sources table."""
+def source_item_counts(source_ids: Iterable[int] | None = None) -> dict[int, dict[str, int]]:
+    """Per-source total and unread counts for the sources table.
+
+    Passing ``source_ids`` restricts the aggregate to those rows, so read-state
+    updates do not rescan every article in the database.
+    """
+    ids = None if source_ids is None else [int(source_id) for source_id in source_ids]
+
     def q(conn):
+        sql = ("SELECT source_id, COUNT(*) AS total, "
+               "SUM(CASE WHEN is_read=0 THEN 1 ELSE 0 END) AS unread FROM items")
+        params: tuple[int, ...] = ()
+        if ids is not None:
+            if not ids:
+                return {}
+            sql += f" WHERE source_id IN ({','.join('?' for _ in ids)})"
+            params = tuple(ids)
+        sql += " GROUP BY source_id"
         result: dict[int, dict[str, int]] = {}
-        for r in conn.execute(
-                "SELECT source_id, COUNT(*) AS total, "
-                "SUM(CASE WHEN is_read=0 THEN 1 ELSE 0 END) AS unread FROM items GROUP BY source_id"):
-            result[int(r["source_id"])] = {"total": int(r["total"]), "unread": int(r["unread"] or 0)}
+        for r in conn.execute(sql, params):
+            result[int(r["source_id"])] = {
+                "total": int(r["total"]), "unread": int(r["unread"] or 0)}
         return result
+    return DB.read(q)
+
+
+def source_item_count(source_id: int) -> dict[str, int]:
+    """Total and unread counts for one source."""
+    source_id = int(source_id)
+    return source_item_counts({source_id}).get(source_id, {"total": 0, "unread": 0})
+
+
+def has_priority_unread(*, include_hidden: bool = True) -> bool:
+    """Whether any priority source still has unread articles."""
+    def q(conn):
+        sql = ("SELECT EXISTS(SELECT 1 FROM items i "
+               "JOIN sources s ON s.id=i.source_id "
+               "WHERE s.priority=1 AND i.is_read=0")
+        if not include_hidden:
+            sql += " AND s.hidden=0"
+        return bool(conn.execute(sql + ")").fetchone()[0])
     return DB.read(q)
 
 

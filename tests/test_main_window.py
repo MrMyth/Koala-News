@@ -97,12 +97,17 @@ FEED = b'''<rss version="2.0"><channel><title>Local feed</title>
 
 
 class FeedHandler(BaseHTTPRequestHandler):
+    # Keep-alive HTTP/1.1 avoids closing the loopback socket right after the
+    # response; an immediate close can reset/time out the client on Windows.
+    protocol_version = "HTTP/1.1"
+
     def do_GET(self):
         self.server.arrived.set()
         self.server.release.wait(timeout=5)
         self.server.requests.append(self.headers.get("If-None-Match"))
         if self.server.fail:
             self.send_response(500)
+            self.send_header("Content-Length", "0")
             self.end_headers()
             return
         if self.headers.get("If-None-Match") == '"v1"':
@@ -139,6 +144,8 @@ def image_bytes(color="blue", width=320, height=160):
 
 
 class ArticleHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def do_GET(self):
         self.server.requests.append(self.path)
         if self.path in {"/slow", "/slow-image"}:
@@ -318,6 +325,9 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(self.window.all_items_button.text(), tr("chip_all"))
         self.assertEqual(self.window.article_sort_combo.itemText(0), tr("sort_date_desc"))
         self.assertEqual(self.window._source_filter_label.text(), tr("source_filter_label"))
+        self.assertEqual(self.window.main_tabs.tabText(1), tr("source_articles_title"))
+        self.assertEqual(self.window.main_tabs.tabText(2), tr("articles_title"))
+        self.assertEqual(self.window.main_tabs.tabText(2), "All articles")
         self.assertNotEqual(self.window.items.item(0, 3).text(), previous_date)
         self.assertIn(datetime(2026, 1, 2, 12, 0).strftime(tr("date_format")),
                       self.window.viewer.toHtml())
@@ -3031,6 +3041,9 @@ class MainWindowTests(unittest.TestCase):
         self.window._refresh_sources()
         self.assertFalse(self.window.priority_button.isEnabled())
         self.window.sources.selectRow(0)
+        # The general "Articles" tab filters by the selected source.
+        self.assertEqual(len(self.window._selected_source_ids()), 1)
+        self.assertEqual(self.window.items.rowCount(), 1)
         QTest.mouseClick(self.window.priority_button, Qt.MouseButton.LeftButton)
         self.assertEqual(repo.get_source(first)["priority"], 1)
         self.assertEqual(repo.get_source(second)["priority"], 0)
@@ -3354,6 +3367,87 @@ class MainWindowTests(unittest.TestCase):
         self.tray_messages.assert_not_called()
         self.assertEqual(repo.get_item(ignored["id"])["notified"], 1)
         self.assertEqual(repo.get_source(deals)["kind"], GAME_DEALS_KIND)
+
+    def test_per_category_grouping_overrides_global_mode_independently(self):
+        settings.SETTINGS.set("startup_check_mode", "never", autosave=False)
+        settings.SETTINGS.set("notify.mode", "summary", autosave=False)
+        settings.SETTINGS.set("notify.article_grouping", "individual", autosave=False)
+        settings.SETTINGS.set("notify.game_deals_grouping", "summary", autosave=False)
+        settings.SETTINGS.set("notify.game_deals", True, autosave=False)
+        window = self._new_tray_window()
+        deals = repo.sync_builtin_sources(twitch_drops=False, game_deals=True)[ITCH_SALES_URL]
+        news_source = repo.add_source("rss", "https://example.test/feed", "News source")
+        deal = insert_new_items(deals, [{"guid": "deal", "title": "Game deal"}])[0]
+        news = insert_new_items(news_source, [{"guid": "news", "title": "News"}])[0]
+        with patch.object(window._sound_player, "play"):
+            window._source_finished(CheckResult(deals, "ok", [deal]))
+            window._source_finished(CheckResult(news_source, "ok", [news]))
+            window._refresh_finished()
+        titles = [call.args[0] for call in self.tray_messages.call_args_list]
+        self.assertIn("News", titles, "articles use their own individual grouping")
+        self.assertIn(tr("set_notify_game_deals"), titles,
+                      "game deals use their own summary grouping")
+        self.assertEqual(repo.get_item(deal["id"])["notified"], 1)
+        self.assertEqual(repo.get_item(news["id"])["notified"], 1)
+
+    def test_game_deals_grouping_by_store_sends_one_notification_per_store(self):
+        settings.SETTINGS.set("startup_check_mode", "never", autosave=False)
+        settings.SETTINGS.set("notify.new_records", False, autosave=False)
+        settings.SETTINGS.set("notify.game_deals", True, autosave=False)
+        settings.SETTINGS.set("notify.game_deals_grouping", "by_store", autosave=False)
+        window = self._new_tray_window()
+        sources = repo.sync_builtin_sources(twitch_drops=False, game_deals=True)
+        first = sources[ITCH_SALES_URL]
+        second = sources[CHEAPSHARK_DEALS_URL]
+        first_item = insert_new_items(first, [{"guid": "sale", "title": "Game sale"}])[0]
+        second_item = insert_new_items(second, [{"guid": "free", "title": "Free game"}])[0]
+        with patch.object(window._sound_player, "play") as play:
+            window._source_finished(CheckResult(first, "ok", [first_item]))
+            window._source_finished(CheckResult(second, "ok", [second_item]))
+            window._refresh_finished()
+        self.assertEqual(self.tray_messages.call_count, 2)
+        expected = {
+            repo.get_source(first)["name"]: tr("ntf_game_deals_by_store", n=1),
+            repo.get_source(second)["name"]: tr("ntf_game_deals_by_store", n=1),
+        }
+        self.assertEqual(
+            {(call.args[0], call.args[1])
+             for call in self.tray_messages.call_args_list},
+            set(expected.items()))
+        self.assertEqual(play.call_count, 2)
+        self.assertEqual(repo.get_item(first_item["id"])["notified"], 1)
+        self.assertEqual(repo.get_item(second_item["id"])["notified"], 1)
+
+    def test_individual_limit_is_per_category_and_overflow_uses_category_summary(self):
+        settings.SETTINGS.set("startup_check_mode", "never", autosave=False)
+        settings.SETTINGS.set("notify.mode", "individual", autosave=False)
+        settings.SETTINGS.set("notify.individual_limit", 1, autosave=False)
+        settings.SETTINGS.set("notify.game_deals", True, autosave=False)
+        window = self._new_tray_window()
+        deals = repo.sync_builtin_sources(twitch_drops=False, game_deals=True)[ITCH_SALES_URL]
+        news_source = repo.add_source("rss", "https://example.test/feed", "News source")
+        deal_items = insert_new_items(deals, [
+            {"guid": "deal-a", "title": "Deal A"},
+            {"guid": "deal-b", "title": "Deal B"}])
+        news_items = insert_new_items(news_source, [
+            {"guid": "news-a", "title": "News A"},
+            {"guid": "news-b", "title": "News B"}])
+        with patch.object(window, "_show_notification", return_value=True) as show, \
+                patch.object(window._sound_player, "play") as play:
+            window._source_finished(CheckResult(deals, "ok", deal_items))
+            window._source_finished(CheckResult(news_source, "ok", news_items))
+            window._refresh_finished()
+        pairs = [(call.args[0], call.args[1]) for call in show.call_args_list]
+        self.assertCountEqual(pairs, [
+            ("News A", "News source"),
+            (tr("set_notify_new"), tr("ntf_new_records", n=1, m=1)),
+            ("Deal A", repo.get_source(deals)["name"]),
+            (tr("set_notify_game_deals"), tr("ntf_game_deals", n=1, m=1)),
+        ])
+        self.assertEqual(
+            [entry.args[0] for entry in play.call_args_list],
+            [settings.SETTINGS.get("sounds.new_records"),
+             settings.SETTINGS.get("sounds.game_deals")])
 
     def test_notification_sounds_use_category_settings_and_do_not_repeat(self):
         settings.SETTINGS.set("startup_check_mode", "never", autosave=False)
@@ -4308,13 +4402,20 @@ class MainWindowTests(unittest.TestCase):
         self.assertIsNot(self.window.items_stack.parentWidget(), None)
 
     def test_article_list_keeps_a_column_between_sources_and_viewer(self):
-        # Two-tab layout: "Источники" + "Статьи" (article list + reading pane).
+        # Three-tab layout: sources, one selected source and all articles.
         tabs = self.window.main_tabs
-        self.assertEqual(tabs.count(), 2)
+        self.assertEqual(tabs.count(), 3)
         self.assertIs(tabs.widget(0), self.window._sources_panel)
+        self.assertIs(tabs.widget(1), self.window._source_articles_tab)
+        self.assertIs(tabs.widget(2), self.window._all_articles_tab)
         self.assertEqual(tabs.tabText(0), tr("sources_title"))
-        self.assertEqual(tabs.tabText(1), tr("articles_title"))
+        self.assertEqual(tabs.tabText(1), tr("source_articles_title"))
+        self.assertEqual(tabs.tabText(2), tr("articles_title"))
+        self.assertEqual(tabs.tabText(2), "Все статьи")
+        self.assertFalse(tabs.isTabEnabled(1))
+        self.assertEqual(tabs.currentIndex(), 2)
         splitter = self.window._articles_splitter
+        self.assertIs(splitter.parentWidget(), self.window._all_articles_tab)
         self.assertEqual(splitter.orientation(), Qt.Orientation.Horizontal)
         self.assertEqual(splitter.count(), 2)
         self.assertIs(splitter.widget(0), self.window._items_panel)
@@ -4326,6 +4427,74 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(self.window.items_stack.count(), 2)
         self.assertIs(self.window.items_stack.widget(0), self.window.items)
         self.assertIs(self.window.items_stack.widget(1), self.window.empty_items_label)
+
+    def test_source_articles_tab_requires_exactly_one_selected_source(self):
+        first = repo.add_source("rss", "https://example.test/first", "First")
+        second = repo.add_source("rss", "https://example.test/second", "Second")
+        insert_new_items(first, [{"guid": "first", "title": "First article", "published": 2}])
+        insert_new_items(second, [{"guid": "second", "title": "Second article", "published": 1}])
+        self.window._refresh_sources()
+        self.window._reload_items()
+        self.app.processEvents()
+
+        tabs = self.window.main_tabs
+        self.assertFalse(tabs.isTabEnabled(1))
+        self.assertEqual(tabs.tabToolTip(1), tr("source_articles_disabled_hint"))
+
+        def row_for(source_id):
+            return next(row for row in range(self.window.sources.rowCount())
+                        if self.window.sources.item(row, NAME_COLUMN).data(SOURCE_ROLE)
+                        == source_id)
+
+        first_row, second_row = row_for(first), row_for(second)
+        self.window.sources.selectRow(first_row)
+        self.app.processEvents()
+        self.assertTrue(tabs.isTabEnabled(1))
+        self.assertIn("First", tabs.tabToolTip(1))
+        # Selecting a source filters the general "All articles" tab too.
+        self.assertEqual(self.window.items.rowCount(), 1)
+        self.assertIn("First article", self.window.items.item(0, 0).text())
+
+        tabs.setCurrentIndex(1)
+        self.app.processEvents()
+        self.assertEqual(tabs.currentIndex(), 1)
+        self.assertIs(self.window._articles_splitter.parentWidget(),
+                      self.window._source_articles_tab)
+        self.assertEqual(self.window.items.rowCount(), 1)
+        self.assertIn("First article", self.window.items.item(0, 0).text())
+
+        tabs.setCurrentIndex(2)
+        self.app.processEvents()
+        splitter = self.window._articles_splitter
+        self.assertIs(splitter.parentWidget(), self.window._all_articles_tab)
+        self.assertEqual(self.window.items.rowCount(), 1)
+        self.assertIn("First article", self.window.items.item(0, 0).text())
+
+        # A second selected source disables the source tab and returns to all articles.
+        tabs.setCurrentIndex(1)
+        self.app.processEvents()
+        self.window.sources.selectionModel().select(
+            self.window.sources.model().index(second_row, 0),
+            QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+        self.app.processEvents()
+        self.assertFalse(tabs.isTabEnabled(1))
+        self.assertEqual(tabs.currentIndex(), 2)
+        self.assertEqual(self.window.items.rowCount(), 2)
+
+        self.window.sources.clearSelection()
+        self.app.processEvents()
+        self.assertFalse(tabs.isTabEnabled(1))
+        self.assertEqual(self.window.items.rowCount(), 2)
+        self.window.sources.selectRow(second_row)
+        self.app.processEvents()
+        self.assertTrue(tabs.isTabEnabled(1))
+        self.assertIn("Second", tabs.tabToolTip(1))
+        self.assertEqual(self.window.items.rowCount(), 1)
+        self.assertIn("Second article", self.window.items.item(0, 0).text())
+        tabs.setCurrentIndex(1)
+        self.app.processEvents()
+        self.assertEqual(self.window.items.rowCount(), 1)
+        self.assertIn("Second article", self.window.items.item(0, 0).text())
 
     def test_minimum_layout_keeps_source_name_and_status_readable(self):
         if not QFontDatabase.families():
@@ -4801,6 +4970,7 @@ class MainWindowTests(unittest.TestCase):
         newest_id = next(item["id"] for item in inserted if item["guid"] == "new")
         insert_new_items(other_id, [{"guid": "other", "title": "Other", "published": 9_999.0}])
         self.window._refresh_sources()
+        self.window._reload_items()
         self.window.sources.selectRow(next(
             row for row in range(self.window.sources.rowCount())
             if self.window.sources.item(row, NAME_COLUMN).data(SOURCE_ROLE) == source_id))

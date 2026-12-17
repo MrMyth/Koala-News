@@ -131,6 +131,19 @@ class UIComponentTests(unittest.TestCase):
                 self.assertTrue(RU[key])
                 self.assertTrue(EN[key])
 
+    def test_notification_grouping_translations_exist_in_both_languages(self):
+        keys = ("notify_article_grouping", "notify_game_deals_grouping",
+                "notify_twitch_drops_grouping", "notify_grouping_hint",
+                "notify_grouping_inherit", "notify_grouping_summary",
+                "notify_grouping_individual", "notify_grouping_by_store",
+                "ntf_game_deals_by_store")
+        for key in keys:
+            with self.subTest(key=key):
+                self.assertIn(key, RU)
+                self.assertIn(key, EN)
+                self.assertTrue(RU[key])
+                self.assertTrue(EN[key])
+
     def test_article_column_settings_translations_exist_in_both_languages(self):
         keys = ("tab_article_columns", "set_article_columns_hint",
                 "set_article_title_required", "articles_column_title",
@@ -258,6 +271,10 @@ class UIComponentTests(unittest.TestCase):
 
     def _start_discovery_server(self):
         class DiscoveryHandler(BaseHTTPRequestHandler):
+            # Keep-alive HTTP/1.1 avoids closing the loopback socket right
+            # after the response, which can reset the client on Windows.
+            protocol_version = "HTTP/1.1"
+
             def do_GET(self):
                 if self.path == "/feed":
                     body = DISCOVERY_FEED
@@ -599,6 +616,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(page.objectName(), "aboutSettingsPage")
         self.assertEqual(dialog.tabs_list.item(about_index).text(), tr("tab_about"))
         self.assertTrue(page.isAncestorOf(dialog.author_site_button))
+        self.assertTrue(page.isAncestorOf(dialog.source_code_button))
         self.assertTrue(page.isAncestorOf(dialog.about_description))
 
         dialog.tabs_list.setCurrentRow(about_index)
@@ -610,11 +628,19 @@ class SettingsTests(unittest.TestCase):
             open_url.assert_called_once()
             self.assertEqual(open_url.call_args.args[0].toString(),
                              "https://mrmyth92-contacts.ai.studio/")
+        self.assertEqual(dialog.source_code_button.text(),
+                         "https://github.com/MrMyth/Koala-News")
+        with patch("app.ui.settings.open_http_url") as open_url:
+            dialog.source_code_button.click()
+            open_url.assert_called_once()
+            self.assertEqual(open_url.call_args.args[0].toString(),
+                             "https://github.com/MrMyth/Koala-News")
 
         self.assertEqual(dialog.about_description.text(), tr("about_description"))
         self.assertEqual(dialog.about_version_label.text(),
-                         tr("about_version", version="1.0"))
+                         tr("about_version", version="1.0.0"))
         for key in ("tab_contact", "contact_text", "tab_about",
+                    "source_code_title", "source_code_text",
                     "about_description", "about_version"):
             with self.subTest(key=key):
                 self.assertTrue(RU[key])
@@ -880,6 +906,10 @@ class SettingsTests(unittest.TestCase):
                 (dialog.show_tooltips_check, "showTooltipsCheckBox"),
                 (dialog.notify_mode_combo, "notificationModeComboBox"),
                 (dialog.notify_mode_hint, "notificationModeHint"),
+                (dialog.article_grouping_combo, "articleGroupingComboBox"),
+                (dialog.game_deals_grouping_combo, "gameDealsGroupingComboBox"),
+                (dialog.twitch_drops_grouping_combo, "twitchDropsGroupingComboBox"),
+                (dialog.notify_grouping_hint, "notificationGroupingHint"),
                 (dialog.twitch_drops_check, "twitchDropsCheckBox"),
                 (dialog.twitch_drops_hint, "twitchDropsHint"),
                 (dialog.game_deals_check, "gameDealsCheckBox"),
@@ -965,6 +995,9 @@ class SettingsTests(unittest.TestCase):
                 "source_columns": list(DEFAULT_SOURCE_COLUMNS),
                 "article_columns": list(DEFAULT_ARTICLE_COLUMNS),
                 "notify.mode": "summary",
+                "notify.article_grouping": "inherit",
+                "notify.game_deals_grouping": "inherit",
+                "notify.twitch_drops_grouping": "inherit",
                 "notify.duration_ms": DEFAULTS["notify"].get("duration_ms", 10_000),
                 "notify.throttle_ms": DEFAULTS["notify"].get("throttle_ms", 800),
                 "notify.individual_limit": DEFAULTS["notify"].get("individual_limit", 0),
@@ -1015,6 +1048,12 @@ class SettingsTests(unittest.TestCase):
             dialog.show_tooltips_check.setChecked(True)
             dialog.notify_mode_combo.setCurrentIndex(
                 dialog.notify_mode_combo.findData("individual"))
+            dialog.article_grouping_combo.setCurrentIndex(
+                dialog.article_grouping_combo.findData("individual"))
+            dialog.game_deals_grouping_combo.setCurrentIndex(
+                dialog.game_deals_grouping_combo.findData("by_store"))
+            dialog.twitch_drops_grouping_combo.setCurrentIndex(
+                dialog.twitch_drops_grouping_combo.findData("individual"))
             dialog.notify_new_records_check.setChecked(True)
             dialog.notify_streams_check.setChecked(False)
             dialog.notify_priority_check.setChecked(False)
@@ -1044,6 +1083,9 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(changed["settings_tab_position"], "left")
             self.assertEqual(changed["show_tooltips"], True)
             self.assertEqual(changed["notify.mode"], "individual")
+            self.assertEqual(changed["notify.article_grouping"], "individual")
+            self.assertEqual(changed["notify.game_deals_grouping"], "by_store")
+            self.assertEqual(changed["notify.twitch_drops_grouping"], "individual")
             self.assertEqual(changed["notify.new_records"], True)
             self.assertEqual(changed["notify.streams"], False)
             self.assertEqual(changed["notify.priority"], False)

@@ -15,8 +15,8 @@ with tempfile.TemporaryDirectory() as import_directory:
         from app.database import repo
         from app.database.db import Database
         from app.parsers.platforms import (
-            GAME_DEALS_URLS, NO_FULL_TEXT_KINDS, PLATFORMS, Candidate, convert_url,
-            detect_platform, get_platform,
+            EPIC_URL, GAME_DEALS_URLS, NO_FULL_TEXT_KINDS, PLATFORMS, Candidate,
+            convert_url, detect_platform, get_platform,
         )
 
 
@@ -66,6 +66,18 @@ class PlatformDetectionTests(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertEqual(detect_platform(url), "game_deals")
                 self.assertEqual(convert_url(url), [Candidate("game_deals", url)])
+
+    def test_epic_free_games_page_and_api_convert_to_the_api_source(self):
+        for url in ("https://store.epicgames.com/en-US/free-games",
+                    "https://store.epicgames.com/ru-RU/free-games/",
+                    EPIC_URL):
+            with self.subTest(url=url):
+                self.assertEqual(detect_platform(url), "epic")
+                self.assertEqual([(candidate.kind, candidate.url)
+                                  for candidate in convert_url(url)],
+                                 [("epic", EPIC_URL)])
+        self.assertEqual(convert_url("https://store.epicgames.com/en-US/p/fortnite"), [])
+        self.assertEqual(detect_platform("https://store.epicgames.com/en-US/p/fortnite"), "rss")
 
     def test_channel_pages_convert_without_network(self):
         cases = {
@@ -157,14 +169,14 @@ class PlatformDetectionTests(unittest.TestCase):
 
     def test_registry_integrity(self):
         self.assertEqual(set(PLATFORMS),
-                         {"rss", "youtube", "steam", "github", "itch", "reddit",
+                         {"rss", "youtube", "steam", "epic", "github", "itch", "reddit",
                           "goodgame", "twitch", "twitch_drops", "game_deals", "kick",
                           "rutube", "telegram", "mastodon", "lemmy", "hackernews", "habr",
                           "dtf", "stackoverflow", "bluesky", "vimeo", "medium", "devto",
                           "tumblr", "livejournal"})
         self.assertEqual(NO_FULL_TEXT_KINDS,
-                         {"youtube", "twitch", "twitch_drops", "game_deals", "kick", "reddit", "telegram",
-                          "mastodon", "lemmy", "hackernews", "bluesky"})
+                         {"youtube", "twitch", "twitch_drops", "game_deals", "epic", "kick",
+                          "reddit", "telegram", "mastodon", "lemmy", "hackernews", "bluesky"})
         self.assertIsNone(get_platform("unknown"))
         for kind, platform in PLATFORMS.items():
             with self.subTest(kind=kind):

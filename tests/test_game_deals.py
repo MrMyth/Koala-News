@@ -224,7 +224,8 @@ print(json.dumps([name for kind, url, name in platforms.BUILTIN_SOURCES
             with self.subTest(language=language):
                 result = subprocess.run(
                     [sys.executable, "-c", script % language], cwd=root,
-                    check=True, capture_output=True, text=True)
+                    check=True, capture_output=True, text=True, encoding="utf-8",
+                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
                 self.assertEqual(json.loads(result.stdout.strip().splitlines()[-1]), names)
 
     def test_sync_honors_selected_providers_and_cheapshark_stores(self):

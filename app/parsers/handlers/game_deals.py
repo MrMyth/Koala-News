@@ -13,6 +13,7 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import quote, unquote, urlencode
 from xml.etree import ElementTree
 
+from app.core import APP_VERSION
 from app.core.i18n import tr
 from app.core.settings import SETTINGS
 from app.parsers.handlers import HandlerError, check_response, iso_timestamp
@@ -44,7 +45,7 @@ _UBISOFT_FIELDS = (
     "default_price", "promotion_percentage", "sale_price_effective_date",
     "image_link", "product_type", "Platform",
 )
-_USER_AGENT = "KoalaNews/1.0 (game deals reader)"
+_USER_AGENT = f"KoalaNews/{APP_VERSION} (game deals reader)"
 _indiegala_page = 1
 
 

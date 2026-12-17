@@ -103,6 +103,9 @@ _ERROR_KEYS: dict[str, str] = {
     "invalid Ubisoft storefront configuration": "err_ubisoft_config",
     "invalid Ubisoft catalog response": "err_ubisoft_catalog",
     "invalid game deals source URL": "err_game_deals_url",
+    "invalid Epic API response": "err_epic_response",
+    "invalid Epic source URL": "err_invalid_epic_url",
+    "internal error": "err_internal",
 }
 
 

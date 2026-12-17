@@ -120,8 +120,7 @@ class RefreshWorker(QThread):
                 result = await updater.check(source_id, next_check=time.time() + interval)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:
+            except Exception:
                 exception("Failed to check source %s", source_id)
-                message = str(exc) or type(exc).__name__
-                result = CheckResult(source_id, "error", error=message)
+                result = CheckResult(source_id, "error", error="internal error")
             self.source_finished.emit(result)

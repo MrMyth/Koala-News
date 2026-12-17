@@ -18,7 +18,7 @@ from app.parsers.platforms import NO_FULL_TEXT_KINDS
 from app.parsers.youtube import item_video_id
 from app.services.image_cache import safe_image_url
 from app.services.image_worker import ImageWorker
-from app.ui.theme import DEFAULT_ACCENT, article_colors
+from app.ui.theme import DEFAULT_ACCENT, article_colors, role_color
 from app.utils.sanitize import sanitize_html, strip_tags
 
 
@@ -51,9 +51,6 @@ def format_date(timestamp: float | None) -> str:
 def _article_css(colors: dict, *, full: bool) -> str:
     styles = colors["styles"]
 
-    def role_color(role: str, fallback: str) -> str:
-        return styles[role]["color"] or fallback
-
     parts = [
         "body { " + font_css(styles["article_body"], colors["text"]) + " margin: 24px; } ",
         "h1 { " + font_css(styles["article_title"], colors["heading"]) + " } ",
@@ -64,16 +61,16 @@ def _article_css(colors: dict, *, full: bool) -> str:
             ".meta { " + font_css(styles["article_meta"], colors["meta"]) + " } ",
             "a { " + font_css(styles["article_link"], colors["link"]) + " } ",
             "h2, h3, h4, h5, h6 { " + font_css(
-                styles["article_heading"], role_color("article_heading", colors["heading"])) + " } ",
+                styles["article_heading"], role_color(styles, "article_heading", colors["heading"])) + " } ",
             "blockquote { " + font_css(
-                styles["article_quote"], role_color("article_quote", colors["text"])) +
+                styles["article_quote"], role_color(styles, "article_quote", colors["text"])) +
             " margin: 12px 18px; } ",
             "pre, code { " + font_css(
-                styles["article_code"], role_color("article_code", colors["text"])) + " } ",
+                styles["article_code"], role_color(styles, "article_code", colors["text"])) + " } ",
             "figcaption { " + font_css(
-                styles["article_caption"], role_color("article_caption", colors["meta"])) + " } ",
+                styles["article_caption"], role_color(styles, "article_caption", colors["meta"])) + " } ",
             "th { " + font_css(styles["article_table_header"], role_color(
-                "article_table_header", colors["heading"])) + " } ",
+                styles, "article_table_header", colors["heading"])) + " } ",
             f'hr {{ border: none; border-top: 1px solid {colors["border"]}; }}',
         ))
     return "".join(parts)

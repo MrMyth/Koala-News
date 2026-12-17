@@ -20,6 +20,8 @@ from app.core.typography import default_font_settings, valid_font_role
 SOUND_VOLUME_DEFAULT = 70
 SOUND_VOLUME_RANGE = (1, 100)
 _NOTIFICATION_MODES = {"summary", "individual"}
+_NOTIFICATION_GROUPING_MODES = {"inherit", "summary", "individual"}
+_GAME_DEALS_GROUPING_MODES = _NOTIFICATION_GROUPING_MODES | {"by_store"}
 GAME_DEALS_PROVIDERS = ("itch", "indiegala", "cheapshark", "freetokeep", "ubisoft")
 _MAX_CHEAPSHARK_STORES = 500
 
@@ -101,7 +103,7 @@ DEFAULTS: dict[str, Any] = {
     "proxy_password": "",
     "custom_user_agent": "",
     "notify": {                       # TZ 7.6: independent toggles
-        "mode": "summary",            # summary | individual
+        "mode": "summary",            # summary | individual (global fallback)
         "new_records": True,
         "streams": True,
         "priority": True,
@@ -110,10 +112,16 @@ DEFAULTS: dict[str, Any] = {
         "game_deals": False,
         "net_lost": False,
         "net_restored": True,
+        # Per-category grouping modes: "inherit" | "summary" | "individual"
+        # ("by_store" is also available for game deals).
+        # "inherit" follows the global mode above.
+        "article_grouping": "inherit",     # TZ 7.6+: grouping for articles
+        "game_deals_grouping": "inherit",  # TZ 7.6+: grouping for game deals
+        "twitch_drops_grouping": "inherit",  # TZ 7.6+: grouping for Twitch Drops
         # Notification pacing / duration (ms).
         "duration_ms": 10_000,        # how long a notification stays visible
         "throttle_ms": 800,           # minimum gap between consecutive notifications
-        "individual_limit": 0,        # in individual mode, cap per-source flood (0 = no cap)
+        "individual_limit": 0,        # max individual notifications per category (0 = no cap)
         "startup_grouped": False,     # startup check always grouped; no effect on later checks
     },
     "sounds": {                       # TZ 8.1-8.6
@@ -188,6 +196,10 @@ def _valid_section_entry(section: str, name: str, value: Any) -> bool:
         return isinstance(value, str) and value in _NOTIFICATION_MODES
     if section == "notify" and name in {"duration_ms", "throttle_ms", "individual_limit"}:
         return type(value) is int and value >= 0
+    if section == "notify" and name == "game_deals_grouping":
+        return isinstance(value, str) and value in _GAME_DEALS_GROUPING_MODES
+    if section == "notify" and name in {"article_grouping", "twitch_drops_grouping"}:
+        return isinstance(value, str) and value in _NOTIFICATION_GROUPING_MODES
     if section == "notify" or name == "enabled":
         return type(value) is bool
     if name.endswith("_volume"):

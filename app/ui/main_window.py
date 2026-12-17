@@ -44,8 +44,8 @@ from app.database.db import DatabaseError
 from app.notifications.sound import SoundPlayer
 from app.notifications.toast import ToastDispatcher
 from app.parsers.platforms import (
-    GAME_DEALS_KIND, NO_FULL_TEXT_KINDS, PLATFORMS, TWITCH_DROPS_KIND,
-    detect_platform, get_platform, is_system_source,
+    EPIC_KIND, GAME_DEALS_KIND, NO_FULL_TEXT_KINDS, PLATFORMS, STEAM_KIND,
+    TWITCH_DROPS_KIND, detect_platform, get_platform, is_system_source,
 )
 from app.parsers.youtube import channel_page_url, item_video_id
 from app.services.article_worker import ArticleWorker
@@ -223,6 +223,42 @@ class _StatusDotDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class _ArticleTableWidget(QTableWidget):
+    """Article table that turns the mouse wheel into article navigation.
+
+    With auto-read-on-scroll enabled one wheel notch moves the current row
+    instead of freely scrolling the list. Selection then drives the preview
+    and read state, so the highlighted article always matches what is shown.
+    """
+
+    wheelStep = Signal(int)
+    _WHEEL_NOTCH = 120
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._wheel_remainder = 0
+
+    def wheelEvent(self, event) -> None:
+        if not SETTINGS.get("auto_mark_read_on_scroll", False):
+            super().wheelEvent(event)
+            return
+        delta = event.angleDelta().y()
+        if not delta:
+            super().wheelEvent(event)
+            return
+        self._wheel_remainder += delta
+        steps = int(self._wheel_remainder / self._WHEEL_NOTCH)
+        if not steps:
+            event.accept()
+            return
+        self._wheel_remainder -= steps * self._WHEEL_NOTCH
+        # A normal notch is one article; fast wheels may deliver several
+        # notches in one event, so keep the direction but not an oversized jump.
+        # Qt reports wheel-down as a negative angle; that means the next article.
+        self.wheelStep.emit(1 if steps < 0 else -1)
+        event.accept()
+
+
 class MainWindow(QMainWindow):
     quit_requested = Signal()
     native_toast_failed = Signal(str, str, int, object)
@@ -362,6 +398,12 @@ class MainWindow(QMainWindow):
         self._compact_header_buttons: list[QPushButton] = []
         self._unread_label_state = None
         self._ui_language = str(SETTINGS.get("language", "ru"))
+        # The article pane is shared by the two article tabs: "all" keeps the
+        # general source filtering, while "source" is locked to one source.
+        self._article_view_mode = "all"
+        self._source_articles_source_id: int | None = None
+        self._article_view_state: dict[str, tuple[int | None, int]] = {
+            "all": (None, 0), "source": (None, 0)}
         self._build_ui()
         self._sync_article_features()
         self._sync_article_controls()
@@ -689,7 +731,7 @@ class MainWindow(QMainWindow):
         self._update_header_height()
         outer.addWidget(self.header_scroll)
 
-        # Two-tab layout: "Источники" + "Статьи" (article list + reader).
+        # Three-tab layout: "Источники", "Статьи источника", "Все статьи".
         self.main_tabs = QTabWidget(self)
         self.main_tabs.setObjectName("mainTabs")
         outer.addWidget(self.main_tabs, 1)
@@ -864,7 +906,7 @@ class MainWindow(QMainWindow):
         self._sources_tab_index = 0
 
         # Master-detail (TZ): sources -> article table -> article.
-        self.items = QTableWidget(self)
+        self.items = _ArticleTableWidget(self)
         self.items.setObjectName("itemsList")
         self.items.setColumnCount(ARTICLE_COLUMN_COUNT)
         self.items.setHorizontalHeaderLabels(
@@ -887,6 +929,7 @@ class MainWindow(QMainWindow):
         self.items.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.items.customContextMenuRequested.connect(self._show_items_context_menu)
         self.items.currentItemChanged.connect(self._show_item)
+        self.items.wheelStep.connect(self._on_items_wheel_step)
         self.items.verticalScrollBar().valueChanged.connect(self._on_items_scrolled)
         self.items_stack = QStackedWidget(self)
         self.items_stack.setObjectName("itemsStack")
@@ -966,7 +1009,7 @@ class MainWindow(QMainWindow):
         self.refresh_progress_label.hide()
         self.statusBar().addPermanentWidget(self.refresh_progress_label)
         self.statusBar().showMessage(tr("ready"))
-        # Tab 2: article list + reader side by side.
+        # Tab 3 (third): the full article list + reader side by side.
         articles_tab = QWidget(self)
         articles_tab.setObjectName("articlesTab")
         articles_layout = QVBoxLayout(articles_tab)
@@ -980,8 +1023,25 @@ class MainWindow(QMainWindow):
         self._articles_splitter.addWidget(viewer_panel)
         self._articles_splitter.setSizes(list(ARTICLE_SPLITTER_INITIAL_SIZES))
         articles_layout.addWidget(self._articles_splitter, 1)
+        self._all_articles_tab = articles_tab
+        self._all_articles_layout = articles_layout
+
+        # Tab 2 (second): the same article list and reader locked to one selected source.
+        # It stays disabled until exactly one source is selected.
+        source_articles_tab = QWidget(self)
+        source_articles_tab.setObjectName("sourceArticlesTab")
+        source_articles_layout = QVBoxLayout(source_articles_tab)
+        source_articles_layout.setContentsMargins(0, 0, 0, 0)
+        source_articles_layout.setSpacing(0)
+        self._source_articles_tab = source_articles_tab
+        self._source_articles_layout = source_articles_layout
+        self.main_tabs.addTab(source_articles_tab, tr("source_articles_title"))
+        self._source_articles_tab_index = 1
+        self.main_tabs.setTabEnabled(self._source_articles_tab_index, False)
+        # The all-articles tab is added last so it is the rightmost (third) tab.
         self.main_tabs.addTab(articles_tab, tr("articles_title"))
-        self._articles_tab_index = 1
+        self._articles_tab_index = 2
+        self.main_tabs.currentChanged.connect(self._on_main_tab_changed)
         self._apply_appearance()
         self._restore_geometry()
         self._refresh_tooltips()
@@ -1078,13 +1138,49 @@ class MainWindow(QMainWindow):
     def _notification_icon(self, source_id: int | None) -> tuple[Path | None, QIcon | None]:
         if source_id is not None:
             source = repo.get_source(source_id)
-            if source is not None and source.get("kind") == TWITCH_DROPS_KIND:
-                icon_path = paths.ASSETS_IMAGES / "platforms" / "twitch_drops.png"
-                return icon_path, QIcon(str(icon_path))
+            if source is not None:
+                kind = source.get("kind")
+                if kind == TWITCH_DROPS_KIND:
+                    icon_path = paths.ASSETS_IMAGES / "platforms" / "twitch_drops.png"
+                    return icon_path, QIcon(str(icon_path))
+                elif kind == STEAM_KIND:
+                    icon_path = paths.ASSETS_IMAGES / "platforms" / "steam.png"
+                    if not icon_path.is_file():
+                        icon_path = paths.ASSETS_IMAGES / "platforms" / "steam.svg"
+                    return icon_path, QIcon(str(icon_path))
+                elif kind == EPIC_KIND:
+                    icon_path = paths.ASSETS_IMAGES / "platforms" / "epic.png"
+                    if not icon_path.is_file():
+                        icon_path = paths.ASSETS_IMAGES / "platforms" / "epic.svg"
+                    return icon_path, QIcon(str(icon_path))
         icon_key = self._source_icon_key(source_id) if source_id is not None else None
         source_icon = self._source_icons.get(icon_key) if icon_key else None
         icon_path = ImageCache(paths.IMAGES_CACHE).cached_path(icon_key) if icon_key else None
         return icon_path, source_icon
+
+    def _group_items_by_store(self, items: list[dict]) -> list[list[dict]]:
+        """Group notification items by their game-deals source."""
+        groups: dict[int, list[dict]] = {}
+        for item in items:
+            source_id = item.get("source_id", 0)
+            if source_id not in groups:
+                groups[source_id] = []
+            groups[source_id].append(item)
+        return list(groups.values())
+
+    def _notification_grouping(self, category: str) -> str:
+        """Effective grouping mode for ``article``/``game_deals``/``twitch_drops``.
+
+        ``inherit`` follows the global ``notify.mode``; invalid or missing
+        values fall back to the safe grouped default.  ``by_store`` is valid
+        for game deals only.
+        """
+        value = str(SETTINGS.get(f"notify.{category}_grouping", "inherit") or "inherit")
+        if value == "inherit":
+            value = str(SETTINGS.get("notify.mode", "summary") or "summary")
+        allowed = ({"summary", "individual", "by_store"} if category == "game_deals"
+                   else {"summary", "individual"})
+        return value if value in allowed else "summary"
 
     def _notify_duration_ms(self) -> int:
         """How long a notification stays visible, in milliseconds."""
@@ -1201,9 +1297,12 @@ class MainWindow(QMainWindow):
         self.file_menu.setTitle(tr("menu_file"))
         self.view_menu.setTitle(tr("menu_view"))
         self.tools_menu.setTitle(tr("menu_tools"))
-        if hasattr(self, "main_tabs"):
+        if hasattr(self, "main_tabs") and hasattr(self, "_source_articles_tab_index"):
             self.main_tabs.setTabText(self._sources_tab_index, tr("sources_title"))
             self.main_tabs.setTabText(self._articles_tab_index, tr("articles_title"))
+            self.main_tabs.setTabText(self._source_articles_tab_index,
+                                      tr("source_articles_title"))
+            self._sync_source_articles_tab()
 
         for action, key in (
             (self.import_opml_action, "opml_import"),
@@ -2196,8 +2295,19 @@ class MainWindow(QMainWindow):
             fav_item.setForeground(QColor(accent))
         set_tooltip(fav_item, tr("col_favwords") if has_words else "")
 
+        # Use Twitch Drops icon for twitch_drops sources
+        source_kind = source.get("kind", "rss")
+        if source_kind == TWITCH_DROPS_KIND:
+            icon_path = paths.ASSETS_IMAGES / "platforms" / "twitch_drops.png"
+            if icon_path.is_file():
+                source_icon = QIcon(str(icon_path))
+            else:
+                source_icon = icon
+        else:
+            source_icon = self._source_icons.get(self._source_icon_key(source_id), icon)
+        
         cells = [
-            QTableWidgetItem(self._source_icons.get(self._source_icon_key(source_id), icon), ""),
+            QTableWidgetItem(source_icon, ""),
             QTableWidgetItem(source["name"]),
             _NumericItem(f"{total} ({unread})" if unread else str(total)),
             status_item,
@@ -2277,7 +2387,9 @@ class MainWindow(QMainWindow):
         self._favicon_enabled = set()
         self._avatar_urls = {}
         self._avatar_enabled = set()
-        individual_notifications = SETTINGS.get("notify.mode", "summary") == "individual"
+        needs_source_icons = any(
+            self._notification_grouping(category) != "summary"
+            for category in ("article", "game_deals", "twitch_drops"))
         visible_source_ids = {source["id"] for source in sources}
         for source in all_sources:
             if not safe_image_url(source["url"]):
@@ -2296,7 +2408,7 @@ class MainWindow(QMainWindow):
             if alias is not None and source["id"] in visible_source_ids:
                 self._avatar_enabled.add(source["url"])
             if ((alias is None and source["id"] in visible_source_ids)
-                    or individual_notifications):
+                    or needs_source_icons):
                 self._favicon_enabled.add(favicon_url)
         palette = self._source_status_palette(font_styles)
         palette_items = tuple(sorted(palette.items()))
@@ -2364,6 +2476,7 @@ class MainWindow(QMainWindow):
         self._set_unread_label(articles, source_count, all_sources)
         self._update_type_combo(all_sources)
         self._update_actions()
+        self._sync_source_articles_tab()
         self._request_favicons()
         self._request_avatars()
 
@@ -2588,7 +2701,109 @@ class MainWindow(QMainWindow):
 
     def _on_source_selection(self) -> None:
         self._update_actions()
+        was_all = self._article_view_mode == "all"
+        self._sync_source_articles_tab()
+        if was_all and self._article_view_mode == "all":
+            # The general "Articles" tab stays filtered by the selected source
+            # (unless switching modes already reloaded the list).
+            self._reload_items()
+
+    def _on_main_tab_changed(self, index: int) -> None:
+        if not hasattr(self, "_articles_splitter"):
+            return
+        if index == self._articles_tab_index:
+            self._switch_article_view("all")
+        elif index == self._source_articles_tab_index:
+            ids = self._selected_source_ids()
+            if len(ids) != 1:
+                self.main_tabs.setCurrentIndex(self._articles_tab_index)
+                return
+            self._switch_article_view("source", ids[0])
+
+    def _switch_article_view(self, mode: str, source_id: int | None = None) -> None:
+        """Switch the shared article pane between the all/source article tabs."""
+        target_layout = (self._source_articles_layout if mode == "source"
+                         else self._all_articles_layout)
+        same_mode = (mode == self._article_view_mode
+                     and (mode != "source"
+                          or source_id == self._source_articles_source_id))
+        if same_mode:
+            self._place_articles_splitter(target_layout)
+            return
+        self._save_article_view_position()
+        if mode == "source" and source_id != self._source_articles_source_id:
+            self._article_view_state["source"] = (None, 0)
+        self._article_view_mode = mode
+        self._source_articles_source_id = source_id if mode == "source" else None
+        self._place_articles_splitter(target_layout)
         self._reload_items()
+        self._restore_article_view_position()
+
+    def _place_articles_splitter(self, target_layout) -> None:
+        """Move the single list+reader splitter into the active article tab."""
+        splitter = self._articles_splitter
+        if splitter.parentWidget() is target_layout.parentWidget():
+            return
+        sizes = splitter.sizes()
+        for layout in (self._all_articles_layout, self._source_articles_layout):
+            if layout.indexOf(splitter) >= 0:
+                layout.removeWidget(splitter)
+        target_layout.addWidget(splitter, 1)
+        if any(sizes):
+            splitter.setSizes(sizes)
+
+    def _save_article_view_position(self) -> None:
+        if self._article_view_mode not in self._article_view_state:
+            return
+        item = self._current_item
+        item_id = int(item["id"]) if item is not None and item.get("id") is not None else None
+        self._article_view_state[self._article_view_mode] = (
+            item_id, self.viewer.verticalScrollBar().value())
+
+    def _restore_article_view_position(self) -> None:
+        item_id, scroll = self._article_view_state.get(
+            self._article_view_mode, (None, 0))
+        target = None
+        if item_id is not None:
+            for row in range(self.items.rowCount()):
+                item = self.items.item(row, 0)
+                if item is not None and item.data(SOURCE_ROLE) == item_id:
+                    target = item
+                    break
+        with QSignalBlocker(self.items):
+            self.items.setCurrentItem(target)
+        if target is None:
+            self.viewer.verticalScrollBar().setValue(0)
+            return
+        self._show_item(target, None)
+        self.items.scrollToItem(target)
+        self.viewer.verticalScrollBar().setValue(scroll)
+
+    def _sync_source_articles_tab(self) -> None:
+        """Enable the source-articles tab only when exactly one source is selected."""
+        if (not hasattr(self, "main_tabs") or not hasattr(self, "sources")
+                or not hasattr(self, "items")):
+            return
+        ids = self._selected_source_ids()
+        enabled = len(ids) == 1 and not self._quitting
+        active = self.main_tabs.currentIndex() == self._source_articles_tab_index
+        if not enabled and active:
+            # Disable the page only after moving the shared pane to "All articles".
+            self.main_tabs.setCurrentIndex(self._articles_tab_index)
+            active = False
+        self.main_tabs.setTabEnabled(self._source_articles_tab_index, enabled)
+        if enabled:
+            source = repo.get_source(ids[0]) or {}
+            name = source.get("name") or tr("source_articles_title")
+            self.main_tabs.setTabToolTip(
+                self._source_articles_tab_index,
+                tr("source_articles_tab_hint", name=name))
+        else:
+            self.main_tabs.setTabToolTip(
+                self._source_articles_tab_index,
+                tr("source_articles_disabled_hint"))
+        if enabled and active:
+            self._switch_article_view("source", ids[0])
 
     def _set_scope(self, scope: str) -> None:
         self._scope = scope
@@ -2766,7 +2981,10 @@ class MainWindow(QMainWindow):
             else:
                 index = 0 if step > 0 else len(rows) - 1
             index = max(0, min(len(rows) - 1, index + step))
+        target = self.items.item(rows[index], 0)
         self.items.setCurrentCell(rows[index], 0)
+        if target is not None:
+            self.items.scrollToItem(target, QAbstractItemView.ScrollHint.EnsureVisible)
 
     def _set_item_read_state(self, item: QTableWidgetItem, is_read: bool) -> None:
         row = self.items.row(item)
@@ -3048,8 +3266,15 @@ class MainWindow(QMainWindow):
     def _load_more(self) -> None:
         if self._maintenance:
             return
-        selected = self._selected_source_ids()
-        source_id = selected[0] if len(selected) == 1 else None
+        if (self._article_view_mode == "source"
+                and self._source_articles_source_id is not None):
+            source_id = self._source_articles_source_id
+            source_ids = None
+        else:
+            selected = self._selected_source_ids()
+            source_id = selected[0] if len(selected) == 1 else None
+            source_ids = (self._filtered_source_ids
+                          if self._source_filter != "all" else None)
         sort = str(SETTINGS.get("article_sort", "date_desc"))
         group = str(SETTINGS.get("article_group", "none"))
         search = self.article_search_edit.text()
@@ -3058,7 +3283,7 @@ class MainWindow(QMainWindow):
         page = repo.list_items(
             scope=self._scope, source_id=source_id, limit=PAGE_SIZE,
             before=self._cursor if use_cursor else None,
-            source_ids=self._filtered_source_ids if self._source_filter != "all" else None,
+            source_ids=source_ids,
             sort=sort, search=search, tag_id=self._tag_filter_id,
             offset=0 if use_cursor else self._offset,
             include_full_text=bool(SETTINGS.get("search_full_text", True)))
@@ -3121,6 +3346,12 @@ class MainWindow(QMainWindow):
         if SETTINGS.get("auto_mark_read_on_scroll", False) and not self._maintenance:
             self._scroll_mark_timer.start()
 
+    def _on_items_wheel_step(self, step: int) -> None:
+        if (not SETTINGS.get("auto_mark_read_on_scroll", False)
+                or self._maintenance or self._quitting):
+            return
+        self._move_item_selection(step)
+
     def _mark_visible_items_read(self) -> None:
         if (not SETTINGS.get("auto_mark_read_on_scroll", False) or self._maintenance
                 or self._quitting):
@@ -3128,13 +3359,27 @@ class MainWindow(QMainWindow):
         viewport = self.items.viewport().rect()
         item_ids: list[int] = []
         rows: dict[int, QTableWidgetItem] = {}
+        first_visible_row: int | None = None
+        first_visible_item: QTableWidgetItem | None = None
         for row in range(self.items.rowCount()):
             item = self.items.item(row, 0)
             item_id = item.data(SOURCE_ROLE) if item is not None else None
             if item_id is None:
                 continue
             rows[item_id] = item
-            if self.items.visualItemRect(item).intersects(viewport):
+            rect = self.items.visualItemRect(item)
+            # Only rows fully inside the viewport count as read. A clipped row
+            # at the top/bottom edge has not been shown in full, so selecting
+            # another article must not silently mark it read.
+            fully_visible = (
+                rect.isValid()
+                and rect.top() >= viewport.top()
+                and rect.bottom() <= viewport.bottom()
+            )
+            if fully_visible:
+                if first_visible_row is None:
+                    first_visible_row = row
+                    first_visible_item = item
                 item_ids.append(int(item_id))
         if not item_ids:
             return
@@ -3151,8 +3396,21 @@ class MainWindow(QMainWindow):
             entry = self._current_item if self._current_item and self._current_item["id"] == item_id else None
             if entry is not None:
                 entry["is_read"] = 1
-        for source_id in sources:
-            self._update_source_read_state(source_id)
+        self._apply_source_read_state(sources, repo.source_item_counts(sources))
+        # Free scrolling (for example with the scrollbar) must not leave the
+        # preview on an article that is no longer visible. The wheel handler
+        # already moves the current row itself, so this only kicks in when the
+        # highlighted row has actually left the viewport.
+        current = self.items.currentItem()
+        current_visible = (
+            current is not None
+            and current.data(SOURCE_ROLE) is not None
+            and self.items.visualItemRect(current).intersects(viewport))
+        if not current_visible and first_visible_row is not None:
+            self.items.setCurrentCell(first_visible_row, 0)
+            if first_visible_item is not None:
+                self.items.scrollToItem(
+                    first_visible_item, QAbstractItemView.ScrollHint.EnsureVisible)
 
     def _update_empty_items(self) -> None:
         """A valid source may simply have no publications yet."""
@@ -3222,26 +3480,34 @@ class MainWindow(QMainWindow):
 
         Replaces a full _refresh_sources() call: only the read state changed,
         so the row cell and the global unread stats are enough."""
-        counts = repo.source_item_counts()
-        entry = counts.get(source_id, {})
-        total = entry.get("total", 0)
-        unread = entry.get("unread", 0)
+        source_id = int(source_id)
+        self._apply_source_read_state({source_id}, repo.source_item_counts({source_id}))
+
+    def _apply_source_read_state(self, source_ids: set[int],
+                                 counts: dict[int, dict[str, int]]) -> None:
+        """Update the given source rows and the global tray state once."""
+        if not source_ids:
+            return
         blocker = QSignalBlocker(self.sources)
         for row in range(self.sources.rowCount()):
-            if self.sources.item(row, 0).data(SOURCE_ROLE) == source_id:
-                count_cell = _NumericItem(f"{total} ({unread})" if unread else str(total))
-                count_cell.setData(SOURCE_ROLE, source_id)
-                count_cell.setData(SORT_ROLE, total)
-                count_cell.setData(SOURCE_UNREAD_ROLE, unread)
-                self.sources.setItem(row, 2, count_cell)
-                break
+            cell = self.sources.item(row, 0)
+            source_id = cell.data(SOURCE_ROLE) if cell is not None else None
+            if source_id not in source_ids:
+                continue
+            entry = counts.get(source_id, {})
+            total = entry.get("total", 0)
+            unread = entry.get("unread", 0)
+            count_cell = _NumericItem(f"{total} ({unread})" if unread else str(total))
+            count_cell.setData(SOURCE_ROLE, source_id)
+            count_cell.setData(SORT_ROLE, total)
+            count_cell.setData(SOURCE_UNREAD_ROLE, unread)
+            self.sources.setItem(row, 2, count_cell)
         del blocker
         all_sources = repo.list_sources(include_hidden=self._show_hidden)
         articles, source_count = repo.unread_stats()
         self._tray_unread = articles > 0
-        self._tray_priority_unread = any(
-            source["priority"] and counts.get(source["id"], {}).get("unread", 0)
-            for source in all_sources)
+        self._tray_priority_unread = repo.has_priority_unread(
+            include_hidden=self._show_hidden)
         self._tray_source_error = any(
             source["enabled"] and source["last_status"] == "error" for source in all_sources)
         self._update_tray()  # also drives the window/taskbar icon (TZ 12.2)
@@ -3557,10 +3823,13 @@ class MainWindow(QMainWindow):
         if app is None or QThread.currentThread() != app.thread():
             return invoke()
         loop = QEventLoop()
+        outcome: dict[str, object] = {}
 
         def run():
             try:
-                return invoke()
+                outcome["result"] = invoke()
+            except BaseException as exc:
+                outcome["error"] = exc
             finally:
                 QMetaObject.invokeMethod(loop, "quit", Qt.ConnectionType.QueuedConnection)
 
@@ -3568,13 +3837,17 @@ class MainWindow(QMainWindow):
         timer.setSingleShot(True)
         timer.timeout.connect(loop.quit)
         with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(run)
+            pool.submit(run)
             timer.start(timeout * 1000 + 500)
             loop.exec()
             timer.stop()
-            if not future.done():
-                raise subprocess.TimeoutExpired(command, timeout)
-            return future.result()
+        # Store the outcome before quitting the loop: checking the executor's
+        # future here races with its worker setting the result after run().
+        if "result" in outcome:
+            return outcome["result"]
+        if "error" in outcome:
+            raise outcome["error"]
+        raise subprocess.TimeoutExpired(command, timeout)
 
     @staticmethod
     def _shortcut_points_here(link_path: Path) -> bool:
@@ -4787,82 +5060,144 @@ class MainWindow(QMainWindow):
 
         claimed_ids = {item["id"] for item in items}
         delivered_ids: set[int] = set()
-        individual = (SETTINGS.get("notify.mode", "summary") == "individual" and not force_grouped)
-        if individual:
-            individual_items = items
-            if not twitch_drops:
-                individual_items = [item for item in individual_items
-                                    if item.get("source_kind") != TWITCH_DROPS_KIND]
-            if not game_deals:
-                individual_items = [item for item in individual_items
-                                    if item.get("source_kind") != GAME_DEALS_KIND]
-            individual_ids = {item["id"] for item in individual_items}
-            delivered_ids.update(claimed_ids - individual_ids)
-            # Pacing/duration keep a burst from replacing itself; an optional
-            # limit folds the tail into one summary notification instead of a flood.
+
+        drop_items = [item for item in items
+                      if item.get("source_kind") == TWITCH_DROPS_KIND]
+        deal_items = [item for item in items
+                      if item.get("source_kind") == GAME_DEALS_KIND]
+        article_items = [item for item in items
+                         if item.get("source_kind") not in {TWITCH_DROPS_KIND, GAME_DEALS_KIND}]
+        article_mode = ("summary" if force_grouped
+                        else self._notification_grouping("article"))
+        deals_mode = ("summary" if force_grouped
+                      else self._notification_grouping("game_deals"))
+        drops_mode = ("summary" if force_grouped
+                      else self._notification_grouping("twitch_drops"))
+
+        # Items whose category is configured for individual toasts. Each
+        # category keeps its own limit and overflow summary, so a burst of
+        # deals never misfiles the overflow as "New articles".
+        individual_categories: list[tuple[str, str, list[dict]]] = []
+        if article_mode == "individual" and article_items:
+            individual_categories.append(
+                ("new_records", "set_notify_new", article_items))
+        if deals_mode == "individual" and game_deals and deal_items:
+            individual_categories.append(
+                ("game_deals", "set_notify_game_deals", deal_items))
+        if drops_mode == "individual" and twitch_drops and drop_items:
+            individual_categories.append(
+                ("twitch_drops", "set_notify_twitch_drops", drop_items))
+
+        by_store_groups: list[list[dict]] = []
+        if deals_mode == "by_store" and game_deals:
+            by_store_groups = self._group_items_by_store(deal_items)
+
+        # Everything that will be covered by a notification. Items from
+        # categories disabled in settings are marked delivered so they are
+        # never released back into the notification queue.
+        planned_ids = {item["id"] for _, _, group in individual_categories
+                       for item in group}
+        if article_mode == "summary":
+            planned_ids.update(item["id"] for item in article_items)
+        if deals_mode == "summary" and game_deals:
+            planned_ids.update(item["id"] for item in deal_items)
+        if drops_mode == "summary" and twitch_drops:
+            planned_ids.update(item["id"] for item in drop_items)
+        planned_ids.update(item["id"] for group in by_store_groups for item in group)
+        delivered_ids.update(claimed_ids - planned_ids)
+
+        if individual_categories:
+            # Pacing/duration keep a burst from replacing itself; the limit is
+            # applied per category and its tail folds into one category summary
+            # toast, which plays that category's sound like a normal summary.
             try:
                 individual_limit = max(0, int(SETTINGS.get("notify.individual_limit", 0)))
             except (TypeError, ValueError, OverflowError):
                 individual_limit = 0
-            overflow = individual_items[individual_limit:] if individual_limit else []
-            shown_items = individual_items[:individual_limit] if individual_limit else individual_items
-            for item in shown_items:
-                delivered = self._show_notification(
-                    item.get("title") or tr("untitled"),
-                    item.get("source_name") or "",
-                    source_id=item["source_id"], failure_ids={item["id"]})
-                if delivered:
-                    delivered_ids.add(item["id"])
-            if overflow:
+            for kind, title_key, category_items in individual_categories:
+                overflow = category_items[individual_limit:] if individual_limit else []
+                shown_items = (category_items[:individual_limit]
+                               if individual_limit else category_items)
+                for item in shown_items:
+                    delivered = self._show_notification(
+                        item.get("title") or tr("untitled"),
+                        item.get("source_name") or "",
+                        source_id=item["source_id"], failure_ids={item["id"]})
+                    if delivered:
+                        delivered_ids.add(item["id"])
+                if not overflow:
+                    continue
                 overflow_ids = {item["id"] for item in overflow}
+                if kind == "twitch_drops":
+                    body = tr("ntf_twitch_drops", n=len(overflow))
+                else:
+                    body = tr(
+                        "ntf_game_deals" if kind == "game_deals" else "ntf_new_records",
+                        n=len(overflow),
+                        m=len({item["source_id"] for item in overflow}))
                 delivered = self._show_notification(
-                    tr("set_notify_new"),
-                    tr("ntf_new_records", n=len(overflow),
-                       m=len({item["source_id"] for item in overflow})),
-                    failure_ids=overflow_ids)
+                    tr(title_key), body, failure_ids=overflow_ids)
                 if delivered:
                     delivered_ids.update(overflow_ids)
-                else:
-                    individual_ids -= overflow_ids
-                    delivered_ids.difference_update(overflow_ids)
-        else:
-            drop_items = [item for item in items
-                          if item.get("source_kind") == TWITCH_DROPS_KIND]
-            deal_items = [item for item in items
-                          if item.get("source_kind") == GAME_DEALS_KIND]
-            other_items = [item for item in items
-                           if item.get("source_kind") not in {TWITCH_DROPS_KIND, GAME_DEALS_KIND}]
-            stream_items = [item for item in other_items if item.get("is_stream")]
-            general_items = other_items if new_records else []
-            # Avoid duplicate general notification for stream items when stream alerts are enabled.
-            if streams and new_records:
-                general_items = [item for item in other_items if not item.get("is_stream")]
-            for enabled, kind, key, group, body_key in (
-                (new_records and bool(general_items), "new_records", "set_notify_new",
-                 general_items, "ntf_new_records"),
-                (streams and bool(stream_items), "streams", "set_notify_streams",
-                 stream_items, "ntf_streams"),
-                (priority, "priority", "set_notify_priority",
-                 [item for item in other_items if item["priority"]], "ntf_new_records"),
-                (favorite_words, "favorite_words", "set_notify_words",
-                 [item for item in other_items if item["favorite_hit"]], "ntf_new_records"),
-                (twitch_drops and bool(drop_items), "twitch_drops", "set_notify_twitch_drops",
-                 drop_items, "ntf_twitch_drops"),
-                (game_deals and bool(deal_items), "game_deals", "set_notify_game_deals",
-                 deal_items, "ntf_game_deals"),
-            ):
-                if not enabled or not group:
-                    continue
-                delivered = self._show_notification(
-                    tr(key), tr(body_key, n=len(group), m=len({item["source_id"] for item in group})),
-                    source_id=(group[0].get("source_id") if kind == "twitch_drops" else None), failure_ids={item["id"] for item in group})
-                if delivered:
-                    delivered_ids.update(item["id"] for item in group)
                     if SETTINGS.get("sounds.enabled", True):
                         self._sound_player.play(
                             SETTINGS.get(f"sounds.{kind}", DEFAULTS["sounds"][kind]),
                             SETTINGS.get(f"sounds.{kind}_volume", SOUND_VOLUME_DEFAULT),
                         )
+                else:
+                    delivered_ids.difference_update(overflow_ids)
+
+        stream_items = [item for item in article_items if item.get("is_stream")]
+        general_items = article_items if new_records else []
+        # Avoid duplicate general notification for stream items when stream alerts are enabled.
+        if streams and new_records:
+            general_items = [item for item in article_items if not item.get("is_stream")]
+        for enabled, kind, key, group, body_key in (
+            (article_mode == "summary" and new_records and bool(general_items),
+             "new_records", "set_notify_new", general_items, "ntf_new_records"),
+            (article_mode == "summary" and streams and bool(stream_items),
+             "streams", "set_notify_streams", stream_items, "ntf_streams"),
+            (article_mode == "summary" and priority, "priority", "set_notify_priority",
+             [item for item in article_items if item["priority"]], "ntf_new_records"),
+            (article_mode == "summary" and favorite_words, "favorite_words",
+             "set_notify_words",
+             [item for item in article_items if item["favorite_hit"]], "ntf_new_records"),
+            (drops_mode == "summary" and twitch_drops and bool(drop_items),
+             "twitch_drops", "set_notify_twitch_drops", drop_items, "ntf_twitch_drops"),
+            (deals_mode == "summary" and game_deals and bool(deal_items),
+             "game_deals", "set_notify_game_deals", deal_items, "ntf_game_deals"),
+        ):
+            if not enabled or not group:
+                continue
+            delivered = self._show_notification(
+                tr(key), tr(body_key, n=len(group), m=len({item["source_id"] for item in group})),
+                source_id=(group[0].get("source_id") if kind == "twitch_drops" else None), failure_ids={item["id"] for item in group})
+            if delivered:
+                delivered_ids.update(item["id"] for item in group)
+                if SETTINGS.get("sounds.enabled", True):
+                    self._sound_player.play(
+                        SETTINGS.get(f"sounds.{kind}", DEFAULTS["sounds"][kind]),
+                        SETTINGS.get(f"sounds.{kind}_volume", SOUND_VOLUME_DEFAULT),
+                    )
+
+        # "By source" delivers one notification per game-deals source: the
+        # source name is the title, the number of offers is the body.
+        for group in by_store_groups:
+            if not group:
+                continue
+            source_id = group[0].get("source_id")
+            delivered = self._show_notification(
+                group[0].get("source_name") or tr("set_notify_game_deals"),
+                tr("ntf_game_deals_by_store", n=len(group)),
+                source_id=source_id,
+                failure_ids={item["id"] for item in group})
+            if delivered:
+                delivered_ids.update(item["id"] for item in group)
+                if SETTINGS.get("sounds.enabled", True):
+                    self._sound_player.play(
+                        SETTINGS.get("sounds.game_deals", DEFAULTS["sounds"]["game_deals"]),
+                        SETTINGS.get("sounds.game_deals_volume", SOUND_VOLUME_DEFAULT),
+                    )
         failed_ids = claimed_ids - delivered_ids
         if failed_ids:
             try:

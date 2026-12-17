@@ -1,4 +1,5 @@
-"""JSON-platform handlers (TZ 4.2): Twitch, Kick, Rutube, Telegram, Bluesky.
+"""JSON-platform handlers (TZ 4.2): Twitch, Kick, Rutube, Telegram, Bluesky,
+game deals and Epic Games giveaways.
 
 Every handler exposes ``async fetch(http, url) -> ParsedFeed`` and reports
 failures by raising :class:`HandlerError`; no API keys or tokens are used.
