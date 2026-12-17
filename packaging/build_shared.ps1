@@ -18,6 +18,19 @@ Add-Type -TypeDefinition (Get-Content -Raw -Encoding UTF8 -LiteralPath $Source) 
     -OutputAssembly $OutputExe `
     -OutputType WindowsApplication
 
+foreach ($Notice in @("LICENSE", "THIRD_PARTY_NOTICES.md")) {
+    $NoticeSource = Join-Path $Root $Notice
+    if (Test-Path -LiteralPath $NoticeSource) {
+        Copy-Item -LiteralPath $NoticeSource -Destination (Join-Path $OutputDirectory $Notice) -Force
+    }
+}
+$LicensesSource = Join-Path $Root "licenses"
+if (Test-Path -LiteralPath $LicensesSource) {
+    $LicensesOutput = Join-Path $OutputDirectory "licenses"
+    New-Item -ItemType Directory -Force -Path $LicensesOutput | Out-Null
+    Copy-Item -Path (Join-Path $LicensesSource "*") -Destination $LicensesOutput -Recurse -Force
+}
+
 $Size = (Get-Item -LiteralPath $OutputExe).Length
 Write-Host "Built small shared-library launcher: $OutputExe"
 Write-Host "Launcher size: $Size bytes"

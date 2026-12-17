@@ -18,7 +18,7 @@ Write-Host "Output: $Output"
 
 New-Item -ItemType Directory -Force -Path $Output | Out-Null
 
-$Directories = @("app", "assets", "tests", "packaging")
+$Directories = @("app", "assets", "tests", "packaging", "licenses")
 foreach ($Directory in $Directories) {
     $Source = Join-Path $Root $Directory
     if (-not (Test-Path -LiteralPath $Source)) { continue }
@@ -40,6 +40,7 @@ $Files = @(
     "README.md",
     "LICENSE",
     "LICENSE.md",
+    "THIRD_PARTY_NOTICES.md",
     "pyproject.toml",
     "requirements.txt",
     "requirements.lock.txt",

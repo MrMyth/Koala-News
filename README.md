@@ -131,7 +131,7 @@ build.bat
 dist\Koala News\Koala News.exe
 ```
 
-`build.bat` использует **PyInstaller**: `--onedir`, `--windowed`, `--noconfirm`, `--clean`, `--name "Koala News"`, `--icon`, `--collect-submodules app`, `--exclude-module tests`, `--exclude-module pytest`. В сборку входят Python, Qt, `PySide6`, `PySide6_WebEngine`, aiohttp, lxml, feedparser, readability, код `app`, `assets` и сгенерированные рабочие папки. **Копируйте всю папку `dist\Koala News`**, а не только `.exe`. Отдельный Python или общий `.venv` не нужны. Портативные данные хранятся рядом с `Koala News.exe`.
+`build.bat` использует **PyInstaller**: `--onedir`, `--windowed`, `--noconfirm`, `--clean`, `--name "Koala News"`, `--icon`, `--collect-submodules app`, `--exclude-module tests`, `--exclude-module pytest`. В сборку входят Python, Qt, `PySide6`, `PySide6_WebEngine`, aiohttp, lxml, feedparser, readability, код `app`, `assets` и сгенерированные рабочие папки. **Копируйте всю папку `dist\Koala News`**, а не только `.exe`. Отдельный Python или общий `.venv` не нужны. Портативные данные хранятся рядом с `Koala News.exe`. В `dist\Koala News` также копируются `LICENSE`, `THIRD_PARTY_NOTICES.md` и папка `licenses/`.
 
 ### Вариант B — Компактный лаунчер и общие библиотеки
 
@@ -268,6 +268,7 @@ app/parsers/        Парсеры лент, платформ и статей, O
 app/services/       HTTP, обновление, резервное копирование, OPML, изображения, кэш, воркеры
 app/ui/             MainWindow, настройки, диалоги, тема, просмотрщик, компоненты
 app/notifications/  Звуки, всплывающие уведомления, уведомления
+licenses/           Тексты лицензий и уведомления сторонних компонентов
 packaging/          Упаковка общего лаунчера
 tests/              Регрессионные тесты
 assets/             Встроенные иконки и звуки
@@ -306,8 +307,11 @@ app/
 assets/             (включая `assets/sounds/sound1.wav` … `sound9.wav`)
 tests/              
 packaging/          
+licenses/           (тексты лицензий сторонних компонентов)
 main.py
 README.md
+LICENSE
+THIRD_PARTY_NOTICES.md
 .gitignore
 pyproject.toml
 requirements.txt
@@ -329,7 +333,7 @@ git add .
 git commit -m "Koala News"
 ```
 
-`.gitignore`. Храните в репозитории `assets`, `app`, `tests`, `main.py`, `pyproject.toml`, `requirements*.txt`, упаковку лаунчера, `.bat`.
+`.gitignore`. Храните в репозитории `assets`, `app`, `tests`, `main.py`, `README.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses/`, `pyproject.toml`, `requirements*.txt`, упаковку лаунчера, `.bat`.
 **Не коммитьте** `.venv`, `__pycache__`, `build`, `dist`, `settings`, `data`, `cache`, `backups`, `logs`, `sounds`, `icons`, сгенерированные `.opml`, сгенерированные `.db`, `.exe`, секреты, ключи API, токены.
 
 **Нужны настоящие резервные копии исходников?** Плановые резервные копии `.opml` должны лежать в `backups/`, а не в Git.
@@ -338,7 +342,9 @@ git commit -m "Koala News"
 
 ## Лицензия
 
-Отдельный файл лицензии в этой папке не включён.
+Исходный код Koala News распространяется по лицензии **MIT** — см. [`LICENSE`](LICENSE).
+
+Сторонние компоненты (PySide6/Qt, Python, aiohttp, lxml, feedparser, readability-lxml и другие) распространяются по собственным лицензиям. Их перечень, уведомления и полные тексты лицензий находятся в [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) и папке [`licenses/`](licenses/).
 
 ---
 ---
@@ -468,7 +474,7 @@ Output:
 dist\Koala News\Koala News.exe
 ```
 
-`build.bat` uses **PyInstaller**: `--onedir`, `--windowed`, `--noconfirm`, `--clean`, `--name "Koala News"`, `--icon`, `--collect-submodules app`, `--exclude-module tests`, `--exclude-module pytest`. Python, Qt, `PySide6`, `PySide6_WebEngine`, aiohttp, lxml, feedparser, readability, the `app` code, `assets`, and generated runtime folders are bundled. **Copy the whole `dist\Koala News` folder**, not only the `.exe`. No separate Python or shared `.venv` is needed. Portable data is stored next to `Koala News.exe`.
+`build.bat` uses **PyInstaller**: `--onedir`, `--windowed`, `--noconfirm`, `--clean`, `--name "Koala News"`, `--icon`, `--collect-submodules app`, `--exclude-module tests`, `--exclude-module pytest`. Python, Qt, `PySide6`, `PySide6_WebEngine`, aiohttp, lxml, feedparser, readability, the `app` code, `assets`, and generated runtime folders are bundled. **Copy the whole `dist\Koala News` folder**, not only the `.exe`. No separate Python or shared `.venv` is needed. Portable data is stored next to `Koala News.exe`. `LICENSE`, `THIRD_PARTY_NOTICES.md`, and the `licenses/` folder are also copied into `dist\Koala News`.
 
 ### Option B — Tiny launcher and shared libraries
 
@@ -605,6 +611,7 @@ app/parsers/        Feed, platform, and article parsers, OPML
 app/services/       HTTP, refresh, backup, OPML, images, cache, workers
 app/ui/             MainWindow, settings, dialogs, theme, viewer, components
 app/notifications/  Sounds, toast, notifications
+licenses/           Third-party license texts and notices
 packaging/          Shared launcher packaging
 tests/              Regression tests
 assets/             Bundled icons and sounds
@@ -643,8 +650,11 @@ app/
 assets/             (including `assets/sounds/sound1.wav` … `sound9.wav`)
 tests/              
 packaging/          
+licenses/           (third-party license texts and notices)
 main.py
 README.md
+LICENSE
+THIRD_PARTY_NOTICES.md
 .gitignore
 pyproject.toml
 requirements.txt
@@ -666,7 +676,7 @@ git add .
 git commit -m "Koala News"
 ```
 
-`.gitignore`. Keep `assets`, `app`, `tests`, `main.py`, `pyproject.toml`, `requirements*.txt`, launcher packaging, and `.bat` files in the repository.
+`.gitignore`. Keep `assets`, `app`, `tests`, `main.py`, `README.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses/`, `pyproject.toml`, `requirements*.txt`, launcher packaging, and `.bat` files in the repository.
 **Do not commit** `.venv`, `__pycache__`, `build`, `dist`, `settings`, `data`, `cache`, `backups`, `logs`, `sounds`, `icons`, generated `.opml`, generated `.db`, `.exe`, secrets, API keys, or tokens.
 
 **Need real source backups?** Scheduled `.opml` backups belong in `backups/`, not in Git.
@@ -675,4 +685,6 @@ git commit -m "Koala News"
 
 ## License
 
-No separate license file is included in this folder.
+Koala News source code is released under the **MIT License** — see [`LICENSE`](LICENSE).
+
+Third-party components (PySide6/Qt, Python, aiohttp, lxml, feedparser, readability-lxml, and others) are distributed under their own licenses. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and the [`licenses/`](licenses/) folder for the list, notices, and full license texts.

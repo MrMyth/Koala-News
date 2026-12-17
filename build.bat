@@ -46,6 +46,15 @@ if not exist "dist\Koala News\assets" mkdir "dist\Koala News\assets"
 xcopy "assets\*" "dist\Koala News\assets\" /E /I /Y /Q >nul
 if errorlevel 1 goto copy_failed
 
+echo [Koala News] Copying license notices...
+copy /Y "LICENSE" "dist\Koala News\LICENSE" >nul
+if errorlevel 1 goto copy_failed
+copy /Y "THIRD_PARTY_NOTICES.md" "dist\Koala News\THIRD_PARTY_NOTICES.md" >nul
+if errorlevel 1 goto copy_failed
+if not exist "dist\Koala News\licenses" mkdir "dist\Koala News\licenses"
+xcopy "licenses\*" "dist\Koala News\licenses\" /E /I /Y /Q >nul
+if errorlevel 1 goto copy_failed
+
 rem Pre-create the portable folder layout (TZ 3.2): the app re-ensures it on
 rem every start, so a freshly built folder is complete without running the EXE.
 rem sounds/ and icons/ are filled by the app from assets/ on the first start.
